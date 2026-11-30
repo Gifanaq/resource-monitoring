@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 
 from src.application.services.monitoring import MonitoringService
+from src.core.config import MonitoredService, settings
 from src.domain.entities.service import CheckResult, Service
 from src.domain.entities.tls import TlsResult, TlsState
 from src.infrastructure.adapters.memory_repository import InMemoryServiceRepository
@@ -88,3 +89,39 @@ def test_services_exposes_tls_error_without_replacing_http_fields() -> None:
     assert body["tls"]["state"] == "ERROR"
     assert body["tls"]["expires_at"] is None
     assert body["tls"]["error"] == "TimeoutError"
+
+
+def test_service_code_selects_one_service_and_appears_in_openapi(monkeypatch) -> None:
+    monkeypatch.setattr(
+        settings,
+        "services",
+        [
+            MonitoredService(
+                name="Расписание", url="https://rasp.example.org", code="rasp"
+            ),
+            MonitoredService(
+                name="Личный кабинет", url="https://lk.example.org", code="lk"
+            ),
+        ],
+    )
+    rasp = Service(1, "Расписание", "https://rasp.example.org/", code="rasp")
+    lk = Service(2, "Личный кабинет", "https://lk.example.org/", code="lk")
+    monitoring = MonitoringService(
+        InMemoryServiceRepository([rasp, lk]), StaticChecker(), StaticTlsChecker()
+    )
+    asyncio.run(monitoring.check_service(rasp))
+    app = create_app()
+    app.state.monitoring = monitoring
+    client = TestClient(app)
+
+    response = client.get("/services/rasp")
+
+    assert response.status_code == 200
+    assert response.json() == client.get("/services").json()[0]
+    assert response.json()["code"] == "rasp"
+    assert client.get("/services/lk").json()["status"] == "UNKNOWN"
+    assert client.get("/services/missing").status_code == 404
+    operation = client.get("/openapi.json").json()["paths"]["/services/{service}"][
+        "get"
+    ]
+    assert operation["parameters"][0]["schema"]["enum"] == ["rasp", "lk"]

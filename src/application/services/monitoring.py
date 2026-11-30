@@ -82,3 +82,8 @@ class MonitoringService:
         self,
     ) -> list[tuple[Service, ServiceStatus, CheckResult | None]]:
         return await self._repository.list_statuses()
+
+    async def get_status_by_code(
+        self, code: str
+    ) -> tuple[Service, ServiceStatus, CheckResult | None] | None:
+        return await self._repository.get_status_by_code(code)

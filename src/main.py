@@ -27,6 +27,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 id=index,
                 name=item.name,
                 url=str(item.url),
+                code=item.service_code,
                 expected_status=item.expected_status,
                 follow_redirects=item.follow_redirects,
                 timeout_sec=item.timeout_sec,
@@ -65,6 +66,11 @@ def create_app() -> FastAPI:
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.include_router(health.router)
     app.include_router(services.router)
+    codes = [item.service_code for item in settings.services]
+    if codes:
+        operation = app.openapi()["paths"][services.SERVICE_PATH]["get"]
+        (parameter,) = operation["parameters"]
+        parameter["schema"]["enum"] = codes
     return app
 
 

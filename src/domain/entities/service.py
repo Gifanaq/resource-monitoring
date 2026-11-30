@@ -24,6 +24,7 @@ class Service:
     failure_threshold: int = 3
     recovery_threshold: int = 2
     tls_warn_before_days: int = 14
+    code: str = ""
 
     def __post_init__(self) -> None:
         if self.failure_threshold < 1 or self.recovery_threshold < 1:

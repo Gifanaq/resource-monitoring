@@ -33,7 +33,7 @@ cp -n .env.example .env
 API_PORT=8000
 APP_NAME=tpumon
 CHECK_INTERVAL_SEC=60
-SERVICES='[{"name":"Demo","url":"https://example.org","expected_status":200,"follow_redirects":true,"timeout_sec":10,"slow_response_ms":2000,"tls_warn_before_days":14}]'
+SERVICES='[{"code":"demo","name":"Demo","url":"https://example.org","expected_status":200,"follow_redirects":true,"timeout_sec":10,"slow_response_ms":2000,"tls_warn_before_days":14}]'
 ```
 
 `example.org` здесь — демонстрационный внешний адрес. Замените его адресом нужного ресурса. Дополнительные сервисы добавляются объектами в тот же JSON-массив. JSON записывается одной строкой; ключи и строковые значения заключаются в двойные кавычки, логические значения — `true` и `false`.
@@ -54,6 +54,7 @@ make prod
 | --- | --- |
 | <http://localhost:8000/health> | Проверка процесса API |
 | <http://localhost:8000/services> | Последние статусы сервисов |
+| <http://localhost:8000/services/demo> | Последний статус сервиса с кодом `demo` |
 | <http://localhost:8000/docs> | Swagger UI для ручного тестирования |
 | <http://localhost:8000/openapi.json> | Контракт OpenAPI |
 
@@ -129,6 +130,7 @@ poetry run uvicorn src.main:app --reload --host 127.0.0.1 --port 8080
 
 | Поле | По умолчанию | Допустимые значения и смысл |
 | --- | --- | --- |
+| `code` | Имя хоста из URL | Уникальный код для `/services/{service}`. Используйте строчные латинские буквы, цифры, точки, дефисы и подчёркивания. Первый символ — буква или цифра. Явный код сохраняет ссылку при смене адреса. |
 | `name` | Обязательно | Непустое название сервиса |
 | `url` | Обязательно | URL с протоколом `http://` или `https://` |
 | `expected_status` | `200` | Ожидаемый HTTP-код от 100 до 599 |
@@ -214,7 +216,7 @@ HTTP и TLS одного сервиса выполняются параллел�
 
 ## REST API и ручная проверка
 
-`GET /services` возвращает JSON-массив последних результатов из памяти. Сам запрос не запускает новый опрос: повторный вызов в Swagger показывает то же состояние до завершения следующего фонового цикла.
+`GET /services` возвращает список последних состояний. `GET /services/{service}` возвращает один объект по коду или `404` для неизвестного кода. Swagger показывает коды из `SERVICES`. Обе ручки читают сохранённое наблюдение.
 
 Условный пример ответа после успешной проверки; даты сертификата приведены для иллюстрации формата:
 
@@ -222,6 +224,7 @@ HTTP и TLS одного сервиса выполняются параллел�
 [
   {
     "id": 1,
+    "code": "demo",
     "name": "Demo",
     "url": "https://example.org/",
     "status": "GREEN",

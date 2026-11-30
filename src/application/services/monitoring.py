@@ -45,10 +45,9 @@ class MonitoringService:
             http_task = group.create_task(self._check_http(service))
             tls_task = group.create_task(self._check_tls(service))
         result = replace(http_task.result(), tls=tls_task.result())
-        await self._repository.add_result(result)
-        current = await self._repository.get_status(service.id)
-        status = next_status(service, current, result)
-        await self._repository.save_status(status)
+        status = await self._repository.record_check(
+            result, lambda current: next_status(service, current, result)
+        )
         logger.info(
             "Checked service %s: success=%s status=%s error=%s tls=%s tls_error=%s",
             service.id,
@@ -82,3 +81,8 @@ class MonitoringService:
         self,
     ) -> list[tuple[Service, ServiceStatus, CheckResult | None]]:
         return await self._repository.list_statuses()
+
+    async def get_status_by_code(
+        self, code: str
+    ) -> tuple[Service, ServiceStatus, CheckResult | None] | None:
+        return await self._repository.get_status_by_code(code)

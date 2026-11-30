@@ -11,10 +11,14 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from psycopg import sql
 from sqlalchemy import create_engine as create_sync_engine
-from sqlalchemy import insert, inspect, make_url, select
+from sqlalchemy import func, insert, inspect, make_url, select, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from src.application.services.status_calculator import next_status
 from src.core.config import DatabaseSettings
+from src.domain.entities.service import CheckResult, Service, ServiceStatus, StatusLevel
+from src.domain.entities.tls import TlsResult, TlsState
 from src.infrastructure.db.models import (
     Base,
     CategoryModel,
@@ -27,6 +31,7 @@ from src.infrastructure.db.models import (
     StatusLevelModel,
     TlsCheckSettingsModel,
 )
+from src.infrastructure.db.repositories.services import PostgresServiceRepository
 from src.infrastructure.db.session import create_engine, create_session_factory
 
 
@@ -246,3 +251,151 @@ def test_database_rejects_invalid_monitoring_data(migrated_database, invalid):
     }
     with pytest.raises(IntegrityError), engine.begin() as connection:
         connection.execute(statements[invalid])
+
+
+def test_postgres_preserves_snapshot_history_and_hysteresis(migrated_database):
+    url, engine = migrated_database
+    checked_at = datetime(2026, 11, 30, tzinfo=UTC)
+    rasp = Service(1, "Расписание", "https://rasp.example.org/", code="rasp")
+    lk = Service(2, "Личный кабинет", "https://lk.example.org/", code="lk")
+
+    async def run():
+        async_engine = create_async_engine(url)
+        try:
+            factory = create_session_factory(async_engine)
+            repository = PostgresServiceRepository(factory)
+            await repository.synchronize([rasp, lk], 60)
+            snapshot = await repository.get_status_by_code("rasp")
+            assert snapshot is not None
+            service = snapshot[0]
+            assert snapshot[1:] == (ServiceStatus(service.id), None)
+            for cycle in range(2):
+                current_time = checked_at + timedelta(minutes=cycle)
+                result = CheckResult(
+                    service.id,
+                    current_time,
+                    success=False,
+                    status_code=503,
+                    tls=TlsResult(TlsState.ERROR, current_time, error="TimeoutError"),
+                )
+                status = await repository.record_check(
+                    result,
+                    lambda current, result=result: next_status(
+                        service, current, result
+                    ),
+                )
+            assert (status.level, status.consecutive_failures) == (
+                StatusLevel.YELLOW,
+                2,
+            )
+
+            restarted = PostgresServiceRepository(factory)
+            await restarted.synchronize([lk, rasp], 60)
+            assert [item[0].code for item in await restarted.list_statuses()] == [
+                "lk",
+                "rasp",
+            ]
+            assert await restarted.get_status_by_code("rasp") == (
+                service,
+                status,
+                result,
+            )
+            invalid = CheckResult(
+                service.id,
+                checked_at + timedelta(minutes=2),
+                success=False,
+                status_code=700,
+            )
+            with pytest.raises(IntegrityError):
+                await restarted.record_check(
+                    invalid, lambda current: next_status(service, current, invalid)
+                )
+            assert await restarted.get_status_by_code("rasp") == (
+                service,
+                status,
+                result,
+            )
+
+            third = CheckResult(
+                service.id,
+                checked_at + timedelta(minutes=2),
+                success=False,
+                status_code=503,
+            )
+            red = await restarted.record_check(
+                third, lambda current: next_status(service, current, third)
+            )
+            assert (red.level, red.consecutive_failures) == (StatusLevel.RED, 3)
+            assert await restarted.get_status_by_code("rasp") == (service, red, third)
+            await restarted.synchronize([lk], 60)
+            assert await restarted.get_status_by_code("rasp") is None
+            assert [item.code for item in await restarted.list_services()] == ["lk"]
+            await restarted.synchronize([lk, rasp], 60)
+            assert await restarted.get_status_by_code("rasp") == (service, red, third)
+        finally:
+            await async_engine.dispose()
+
+    asyncio.run(run())
+    with engine.connect() as connection:
+        assert (
+            connection.scalar(select(func.count()).select_from(CheckResultModel)) == 6
+        )
+
+
+def test_persistent_api_migration_preserves_legacy_http_result(database):
+    url, engine = database
+    migrate(engine, "0001")
+    checked_at = datetime(2026, 11, 30, tzinfo=UTC)
+    with engine.begin() as connection:
+        category_id = connection.scalar(
+            insert(CategoryModel).values(name="TPU").returning(CategoryModel.id)
+        )
+        service_id = connection.scalar(
+            text(
+                "INSERT INTO services (category_id, name) "
+                "VALUES (:id, 'Schedule') RETURNING id"
+            ),
+            {"id": category_id},
+        )
+        check_id = connection.scalar(
+            insert(CheckModel)
+            .values(
+                service_id=service_id, check_type_id=1, target="https://example.org/"
+            )
+            .returning(CheckModel.id)
+        )
+        connection.execute(
+            text(
+                "INSERT INTO check_results (check_id, checked_at, success, "
+                "status_code) VALUES (:id, :checked_at, true, 200)"
+            ),
+            {"id": check_id, "checked_at": checked_at},
+        )
+        connection.execute(
+            insert(ServiceStatusModel).values(
+                service_id=service_id,
+                status_level_id=2,
+                last_checked_at=checked_at,
+            )
+        )
+    migrate(engine, "head")
+
+    async def run():
+        async_engine = create_async_engine(url)
+        try:
+            repository = PostgresServiceRepository(create_session_factory(async_engine))
+            await repository.synchronize(
+                [Service(1, "Schedule", "https://example.org/", code="rasp")], 60
+            )
+            snapshot = await repository.get_status_by_code("rasp")
+            assert snapshot is not None
+            service, status, result = snapshot
+            assert service.id == service_id
+            assert status.level == StatusLevel.GREEN
+            assert result == CheckResult(
+                service.id, checked_at, success=True, status_code=200
+            )
+        finally:
+            await async_engine.dispose()
+
+    asyncio.run(run())

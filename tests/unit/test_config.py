@@ -58,3 +58,15 @@ def test_services_can_be_loaded_from_environment(
     assert len(settings.services) == 1
     assert settings.services[0].name == "demo"
     assert settings.services[0].expected_status == 302
+    assert settings.services[0].service_code == "example.org"
+
+
+def test_duplicate_service_codes_are_rejected() -> None:
+    with pytest.raises(ValidationError, match=r"Duplicate service code 'example\.org'"):
+        Settings(
+            _env_file=None,
+            services=[
+                MonitoredService(name="one", url="https://example.org"),
+                MonitoredService(name="two", url="https://example.org/other"),
+            ],
+        )

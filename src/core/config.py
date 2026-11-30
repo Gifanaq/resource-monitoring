@@ -33,6 +33,7 @@ class Settings(BaseSettings):
 
     app_name: str = "tpumon"
     app_env: str = "dev"
+    use_postgres: bool = False
     check_interval_sec: Annotated[int, Field(ge=60)] = 60
     services: list[MonitoredService] = []
 

@@ -1,5 +1,5 @@
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from src.domain.entities.service import CheckResult, Service, ServiceStatus
 
@@ -53,3 +53,11 @@ class InMemoryServiceRepository:
 
     async def get_last_result(self, service_id: int) -> CheckResult | None:
         return self._last_results.get(service_id)
+
+    async def record_check(
+        self, result: CheckResult, transition: Callable[[ServiceStatus], ServiceStatus]
+    ) -> ServiceStatus:
+        status = transition(await self.get_status(result.service_id))
+        await self.add_result(result)
+        await self.save_status(status)
+        return status

@@ -49,5 +49,5 @@ def test_list_statuses_uses_one_repository_call() -> None:
     assert asyncio.run(monitoring.list_statuses()) == expected
     repository.list_statuses.assert_awaited_once_with()
     repository.list_services.assert_not_awaited()
-    repository.get_status.assert_not_awaited()
-    repository.get_last_result.assert_not_awaited()
+    repository.get_status_by_code.assert_not_awaited()
+    repository.record_check.assert_not_awaited()

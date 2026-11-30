@@ -1,27 +1,36 @@
 import asyncio
 import ssl
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from functools import partial
+from typing import TYPE_CHECKING
 
 import httpx
 from fastapi import FastAPI
 
 from src.application.services.monitoring import MonitoringService
 from src.application.services.scheduler import run_periodically
-from src.core.config import settings
+from src.core.config import DatabaseSettings, settings
 from src.core.logging import setup_logging
 from src.domain.entities.service import Service
 from src.infrastructure.adapters.http_checker import HttpChecker
 from src.infrastructure.adapters.memory_repository import InMemoryServiceRepository
 from src.infrastructure.adapters.tls_checker import TlsCertificateChecker
+from src.infrastructure.db.repositories.services import PostgresServiceRepository
+from src.infrastructure.db.session import create_engine, create_session_factory
 from src.presentation.api.routes import health, services
+
+if TYPE_CHECKING:
+    from src.domain.interfaces.service_repository import ServiceRepository
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
-    async with httpx.AsyncClient(follow_redirects=True) as client:
+    async with AsyncExitStack() as stack:
+        client = await stack.enter_async_context(
+            httpx.AsyncClient(follow_redirects=True)
+        )
         monitored_services = [
             Service(
                 id=index,
@@ -36,7 +45,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
             for index, item in enumerate(settings.services, start=1)
         ]
-        repository = InMemoryServiceRepository(monitored_services)
+        repository: ServiceRepository
+        if settings.use_postgres:
+            engine = create_engine(DatabaseSettings())
+            stack.push_async_callback(engine.dispose)
+            postgres = PostgresServiceRepository(create_session_factory(engine))
+            await postgres.synchronize(monitored_services, settings.check_interval_sec)
+            repository = postgres
+        else:
+            repository = InMemoryServiceRepository(monitored_services)
         monitoring = MonitoringService(
             repository,
             HttpChecker(client),
@@ -50,7 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     settings.check_interval_sec,
                 )
             )
-            for service in monitored_services
+            for service in await repository.list_services()
         ]
         try:
             yield

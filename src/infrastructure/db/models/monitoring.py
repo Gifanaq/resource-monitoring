@@ -36,7 +36,8 @@ class ServiceModel(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
-    name: Mapped[str] = mapped_column(String(255), unique=True)
+    code: Mapped[str | None] = mapped_column(String(253), unique=True)
+    name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
     failure_threshold: Mapped[int] = mapped_column(SmallInteger, server_default="3")
     recovery_threshold: Mapped[int] = mapped_column(SmallInteger, server_default="2")
@@ -109,6 +110,8 @@ class CheckResultModel(Base):
     response_time_ms: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
     tls_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tls_state: Mapped[str | None] = mapped_column(String(16))
+    tls_result_id: Mapped[int | None] = mapped_column(ForeignKey("check_results.id"))
 
 
 Index(

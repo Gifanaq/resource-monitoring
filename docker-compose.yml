@@ -1,11 +1,21 @@
 services:
   api:
     build: .
+    entrypoint: ["sh", "-c", "alembic upgrade head && exec \"$$@\"", "--"]
+    command: ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       APP_NAME: ${APP_NAME:-tpumon}
       APP_ENV: prod
       CHECK_INTERVAL_SEC: ${CHECK_INTERVAL_SEC:-60}
       SERVICES: "${SERVICES:-[]}"
+      USE_POSTGRES: "true"
+      POSTGRES_HOST: db
+      POSTGRES_USER: "${POSTGRES_USER:-tpumon}"
+      POSTGRES_DB: "${POSTGRES_DB:-tpumon}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${API_PORT:-8000}:8000"
     healthcheck:
@@ -14,3 +24,20 @@ services:
       timeout: 3s
       retries: 3
     restart: unless-stopped
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-tpumon}"
+      POSTGRES_DB: "${POSTGRES_DB:-tpumon}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

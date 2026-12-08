@@ -8,6 +8,7 @@ from src.domain.entities.tls import TlsResult
 
 class ServiceStatusOut(BaseModel):
     id: int
+    code: str
     name: str
     url: str
     status: StatusLevel

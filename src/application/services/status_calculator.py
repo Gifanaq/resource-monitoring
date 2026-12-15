@@ -1,3 +1,4 @@
+from src.domain.entities.healthcheck import HealthcheckStatus
 from src.domain.entities.service import (
     CheckResult,
     Service,
@@ -13,14 +14,40 @@ def next_status(
         failures, successes = 0, current.consecutive_successes + 1
     else:
         failures, successes = current.consecutive_failures + 1, 0
-    level = _level(service, current.level, result, failures, successes)
+    http_level = _http_level(
+        service, current.http_level or current.level, result, failures, successes
+    )
+    level = _combined_level(service, result, http_level)
     changed_at = result.checked_at if level != current.level else current.changed_at
     return ServiceStatus(
-        service.id, level, failures, successes, changed_at, result.checked_at
+        service.id,
+        level,
+        failures,
+        successes,
+        changed_at,
+        result.checked_at,
+        http_level if service.healthcheck_url is not None else None,
     )
 
 
-def _level(
+def _combined_level(
+    service: Service, result: CheckResult, http_level: StatusLevel
+) -> StatusLevel:
+    if service.healthcheck_url is None:
+        return http_level
+    status = result.healthcheck.status if result.healthcheck is not None else None
+    if status is HealthcheckStatus.UNAVAILABLE:
+        return StatusLevel.RED
+    if http_level is not StatusLevel.GREEN:
+        return http_level
+    if status is None:
+        return StatusLevel.UNKNOWN
+    if status is HealthcheckStatus.DEGRADED:
+        return StatusLevel.YELLOW
+    return StatusLevel.GREEN
+
+
+def _http_level(
     service: Service,
     previous: StatusLevel,
     result: CheckResult,

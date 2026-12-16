@@ -30,7 +30,7 @@ cp -n .env.example .env
 Откройте `.env` и задайте настройки. Существующие строки изменяйте, не дублируйте их. Пример содержимого `.env`:
 
 ```dotenv
-API_PORT=8000
+TPUMON_HTTP_PORT=80
 APP_NAME=tpumon
 CHECK_INTERVAL_SEC=60
 POSTGRES_PASSWORD=replace-with-local-password
@@ -49,28 +49,28 @@ SERVICES='[{"code":"demo","name":"Demo","url":"https://example.org","expected_st
 make prod
 ```
 
-Команда запускает PostgreSQL, применяет миграции Alembic и запускает API в фоне.
+Команда подключает `docker-compose.yml` и `docker-compose.public.yml`. Compose запускает PostgreSQL, применяет миграции Alembic и публикует API через nginx. По умолчанию nginx доступен на `127.0.0.1:80`. Для доступа по сети задайте `TPUMON_HTTP_BIND=0.0.0.0` в настройках запуска.
 
-| Адрес при `API_PORT=8000` | Назначение |
+| Адрес при `TPUMON_HTTP_PORT=80` | Назначение |
 | --- | --- |
-| <http://localhost:8000/health> | Проверка процесса API |
-| <http://localhost:8000/services> | Последние статусы сервисов |
-| <http://localhost:8000/services/demo> | Последний статус сервиса с кодом `demo` |
-| <http://localhost:8000/docs> | Swagger UI для ручного тестирования |
-| <http://localhost:8000/openapi.json> | Контракт OpenAPI |
+| <http://127.0.0.1/health> | Проверка процесса API |
+| <http://127.0.0.1/services> | Последние статусы сервисов |
+| <http://127.0.0.1/services/demo> | Последний статус сервиса с кодом `demo` |
+| <http://127.0.0.1/docs> | Swagger UI для ручного тестирования |
+| <http://127.0.0.1/openapi.json> | Контракт OpenAPI |
 
-Если изменён `API_PORT`, замените порт в адресах. `/health` возвращает `{"status":"ok"}` и не подтверждает доступность контролируемых ресурсов или БД.
+Если изменён `TPUMON_HTTP_PORT`, замените порт в адресах. `/health` возвращает `{"status":"ok"}` и не подтверждает доступность контролируемых ресурсов или БД.
 
 Проверка запуска и просмотр логов:
 
 ```sh
-docker compose ps
-curl -fsS http://localhost:8000/health
-curl -fsS http://localhost:8000/services
+docker compose -f docker-compose.yml -f docker-compose.public.yml ps
+curl -fsS http://127.0.0.1/health
+curl -fsS http://127.0.0.1/services
 make logs
 ```
 
-`make logs` показывает поток логов; `Ctrl+C` завершает просмотр, оставляя контейнер работающим.
+`make logs` показывает логи API, PostgreSQL и nginx. `Ctrl+C` завершает просмотр логов.
 
 ### 3. Применить изменения настроек или остановить
 
@@ -125,7 +125,9 @@ poetry run uvicorn src.main:app --reload --host 127.0.0.1 --port 8080
 | `CHECK_INTERVAL_SEC` | `60` | Целое не меньше 60: пауза после завершения цикла конкретного сервиса; 300 задаёт 5 минут |
 | `APP_NAME` | `tpumon` | Название API в OpenAPI/Swagger |
 | `APP_ENV` | `dev` | Метка окружения; Compose задаёт `prod`, dev-override — `dev` |
-| `API_PORT` | `8000` в Compose | Внешний порт контейнера; не настройка Uvicorn при `make run` |
+| `TPUMON_HTTP_BIND` | `127.0.0.1` | Адрес хоста для публикации nginx при `make prod` |
+| `TPUMON_HTTP_PORT` | `80` | Внешний порт nginx при `make prod` |
+| `API_PORT` | `8000` | Внешний порт API при `make dev` или запуске только базового Compose-файла |
 
 ### Поля элемента `SERVICES`
 
@@ -388,5 +390,5 @@ poetry run alembic revision --autogenerate -m "describe schema change"
 | `error: null`, но HTTP-проверка неуспешна | Полученный `status_code` отличается от `expected_status` |
 | После перезапуска история исчезла | Проверьте `USE_POSTGRES` при запуске без Docker и наличие прежнего тома при запуске через Compose |
 | Изменение `API_PORT` не влияет на `make run` | Для локального Uvicorn задайте `--port` явно |
-| Порт Docker занят | Измените `API_PORT` в `.env` и повторите запуск |
+| Порт Docker занят | Для `make prod` измените `TPUMON_HTTP_PORT`, для `make dev` — `API_PORT` в `.env` |
 | Docker daemon недоступен | Проверьте его запуск и права своего пользователя на Docker |

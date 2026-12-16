@@ -17,6 +17,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.application.services.status_calculator import next_status
 from src.core.config import DatabaseSettings
+from src.domain.entities.healthcheck import (
+    HealthcheckError,
+    HealthcheckResult,
+    HealthcheckStatus,
+)
 from src.domain.entities.service import CheckResult, Service, ServiceStatus, StatusLevel
 from src.domain.entities.tls import TlsResult, TlsState
 from src.infrastructure.db.models import (
@@ -342,9 +347,10 @@ def test_postgres_preserves_snapshot_history_and_hysteresis(migrated_database):
         )
 
 
-def test_persistent_api_migration_preserves_legacy_http_result(database):
+@pytest.mark.parametrize("old_revision", ["0001", "0002"])
+def test_persistent_api_migration_preserves_legacy_http_result(database, old_revision):
     url, engine = database
-    migrate(engine, "0001")
+    migrate(engine, old_revision)
     checked_at = datetime(2026, 11, 30, tzinfo=UTC)
     with engine.begin() as connection:
         category_id = connection.scalar(
@@ -399,3 +405,90 @@ def test_persistent_api_migration_preserves_legacy_http_result(database):
             await async_engine.dispose()
 
     asyncio.run(run())
+
+
+def test_postgres_preserves_healthcheck_snapshot_and_failed_poll(migrated_database):
+    url, engine = migrated_database
+    configured_service = Service(
+        1,
+        "Schedule",
+        "https://example.org/",
+        code="rasp",
+        healthcheck_url="https://example.org/healthcheck",
+    )
+    now = datetime.now(UTC)
+    healthy_snapshot = HealthcheckResult(
+        checked_at=now,
+        status=HealthcheckStatus.OK,
+        reported_at=now,
+        snapshot={
+            "schema_version": 1,
+            "service_code": "rasp",
+            "instance_id": "rasp-test",
+            "runtime": {"ready": True},
+            "status": "ok",
+            "reported_at": now.isoformat(),
+            "checks": [],
+        },
+    )
+    failed_poll = HealthcheckResult(
+        checked_at=now + timedelta(minutes=1), error=HealthcheckError.TIMEOUT
+    )
+
+    async def run():
+        async_engine = create_async_engine(url)
+        try:
+            sessions = create_session_factory(async_engine)
+            repository = PostgresServiceRepository(sessions)
+            await repository.synchronize([configured_service], 60)
+            (service,) = await repository.list_services()
+            result = CheckResult(
+                service.id,
+                now,
+                success=True,
+                status_code=200,
+                healthcheck=healthy_snapshot,
+            )
+            state = await repository.record_check(
+                result, lambda current: next_status(service, current, result)
+            )
+            assert state.level is StatusLevel.GREEN
+            restarted = PostgresServiceRepository(sessions)
+            await restarted.synchronize([configured_service], 60)
+            assert await restarted.get_status_by_code("rasp") == (
+                service,
+                state,
+                result,
+            )
+
+            failed_result = CheckResult(
+                service.id,
+                failed_poll.checked_at,
+                success=True,
+                status_code=200,
+                healthcheck=failed_poll,
+            )
+            state = await restarted.record_check(
+                failed_result,
+                lambda current: next_status(service, current, failed_result),
+            )
+            assert state.level is StatusLevel.UNKNOWN
+            assert state.http_level is StatusLevel.GREEN
+            assert await restarted.get_status_by_code("rasp") == (
+                service,
+                state,
+                failed_result,
+            )
+        finally:
+            await async_engine.dispose()
+
+    asyncio.run(run())
+    with engine.connect() as connection:
+        saved = connection.scalars(
+            select(CheckResultModel.healthcheck)
+            .where(CheckResultModel.healthcheck.is_not(None))
+            .order_by(CheckResultModel.checked_at)
+        ).all()
+    assert len(saved) == 2
+    assert saved[0]["result"]["snapshot"] == healthy_snapshot.snapshot
+    assert saved[1]["result"]["error"] == "timeout"

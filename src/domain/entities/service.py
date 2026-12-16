@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from src.domain.entities.healthcheck import HealthcheckResult
 from src.domain.entities.tls import TlsResult
 
 
@@ -25,6 +26,7 @@ class Service:
     recovery_threshold: int = 2
     tls_warn_before_days: int = 14
     code: str = ""
+    healthcheck_url: str | None = None
 
     def __post_init__(self) -> None:
         if self.failure_threshold < 1 or self.recovery_threshold < 1:
@@ -42,6 +44,7 @@ class CheckResult:
     response_time_ms: int | None = None
     error: str | None = None
     tls: TlsResult = field(default_factory=TlsResult)
+    healthcheck: HealthcheckResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,3 +55,4 @@ class ServiceStatus:
     consecutive_successes: int = 0
     changed_at: datetime | None = None
     last_checked_at: datetime | None = None
+    http_level: StatusLevel | None = None

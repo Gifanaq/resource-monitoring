@@ -7,17 +7,23 @@ from src.core.logging import logger
 from src.domain.entities.service import CheckResult, Service, ServiceStatus
 from src.domain.entities.tls import TlsResult, TlsState
 from src.domain.interfaces.checker import Checker
+from src.domain.interfaces.healthcheck_checker import HealthcheckChecker
 from src.domain.interfaces.service_repository import ServiceRepository
 from src.domain.interfaces.tls_checker import TlsChecker
 
 
 class MonitoringService:
     def __init__(
-        self, repository: ServiceRepository, checker: Checker, tls_checker: TlsChecker
+        self,
+        repository: ServiceRepository,
+        checker: Checker,
+        tls_checker: TlsChecker,
+        healthcheck_checker: HealthcheckChecker | None = None,
     ) -> None:
         self._repository = repository
         self._checker = checker
         self._tls_checker = tls_checker
+        self._healthcheck_checker = healthcheck_checker
 
     async def _check_http(self, service: Service) -> CheckResult:
         try:
@@ -44,7 +50,17 @@ class MonitoringService:
         async with asyncio.TaskGroup() as group:
             http_task = group.create_task(self._check_http(service))
             tls_task = group.create_task(self._check_tls(service))
-        result = replace(http_task.result(), tls=tls_task.result())
+            healthcheck_task = (
+                group.create_task(self._healthcheck_checker.check(service))
+                if self._healthcheck_checker is not None
+                and service.healthcheck_url is not None
+                else None
+            )
+        result = replace(
+            http_task.result(),
+            tls=tls_task.result(),
+            healthcheck=healthcheck_task.result() if healthcheck_task else None,
+        )
         status = await self._repository.record_check(
             result, lambda current: next_status(service, current, result)
         )

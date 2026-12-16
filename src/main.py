@@ -13,6 +13,7 @@ from src.application.services.scheduler import run_periodically
 from src.core.config import DatabaseSettings, settings
 from src.core.logging import setup_logging
 from src.domain.entities.service import Service
+from src.infrastructure.adapters.healthcheck import HttpHealthcheckChecker
 from src.infrastructure.adapters.http_checker import HttpChecker
 from src.infrastructure.adapters.memory_repository import InMemoryServiceRepository
 from src.infrastructure.adapters.tls_checker import TlsCertificateChecker
@@ -36,6 +37,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 id=index,
                 name=item.name,
                 url=str(item.url),
+                healthcheck_url=(
+                    str(item.healthcheck_url)
+                    if item.healthcheck_url is not None
+                    else None
+                ),
                 code=item.service_code,
                 expected_status=item.expected_status,
                 follow_redirects=item.follow_redirects,
@@ -58,6 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             repository,
             HttpChecker(client),
             TlsCertificateChecker(ssl.create_default_context()),
+            HttpHealthcheckChecker(client, max_age_sec=2 * settings.check_interval_sec),
         )
         app.state.monitoring = monitoring
         tasks = [

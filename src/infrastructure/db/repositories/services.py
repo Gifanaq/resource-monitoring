@@ -1,11 +1,13 @@
 from collections.abc import Callable
 from dataclasses import replace
 
+from pydantic import TypeAdapter
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from src.domain.entities.healthcheck import HealthcheckResult
 from src.domain.entities.service import CheckResult, Service, ServiceStatus, StatusLevel
 from src.domain.entities.tls import TlsResult, TlsState
 from src.infrastructure.db.models import (
@@ -22,6 +24,8 @@ from src.infrastructure.db.models import (
 
 type Snapshot = tuple[Service, ServiceStatus, CheckResult | None]
 
+_healthcheck_type = TypeAdapter(HealthcheckResult)
+
 
 def _status(
     service_id: int, row: ServiceStatusModel | None, level: str | None
@@ -35,11 +39,12 @@ def _status(
         row.consecutive_successes,
         row.changed_at,
         row.last_checked_at,
+        StatusLevel(row.http_level) if row.http_level is not None else None,
     )
 
 
 def _result(
-    service_id: int, http: CheckResultModel | None, tls: CheckResultModel | None
+    service: Service, http: CheckResultModel | None, tls: CheckResultModel | None
 ) -> CheckResult | None:
     if http is None:
         return None
@@ -51,14 +56,23 @@ def _result(
             tls.tls_expires_at,
             tls.error,
         )
+    stored = http.healthcheck
+    healthcheck = (
+        _healthcheck_type.validate_python(stored["result"])
+        if stored is not None
+        and service.healthcheck_url is not None
+        and stored["target"] == service.healthcheck_url
+        else None
+    )
     return CheckResult(
-        service_id,
+        service.id,
         http.checked_at,
         http.success,
         http.status_code,
         http.response_time_ms,
         http.error,
         certificate,
+        healthcheck,
     )
 
 
@@ -66,13 +80,13 @@ class PostgresServiceRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
         self._services: dict[str, Service] = {}
-        self._checks: dict[int, tuple[int, int]] = {}
+        self._checks: dict[int, tuple[int, int, str | None]] = {}
         self._status_levels: dict[str, int] = {}
         self._check_types: dict[str, int] = {}
 
     async def synchronize(self, services: list[Service], interval_sec: int) -> None:
         configured: dict[str, Service] = {}
-        checks: dict[int, tuple[int, int]] = {}
+        checks: dict[int, tuple[int, int, str | None]] = {}
         async with self._sessions.begin() as session:
             await session.execute(
                 insert(CategoryModel).values(name="TPUMON").on_conflict_do_nothing()
@@ -132,7 +146,7 @@ class PostgresServiceRepository:
                     )
                 )
                 configured[service.code] = replace(service, id=row.id)
-                checks[row.id] = http.id, tls.id
+                checks[row.id] = http.id, tls.id, service.healthcheck_url
             await session.execute(
                 update(ServiceModel)
                 .where(ServiceModel.is_active, ServiceModel.id.not_in(checks))
@@ -258,11 +272,12 @@ class PostgresServiceRepository:
                 ServiceModel.is_active,
             )
         )
+        configured = {service.id: service for service in services}
         async with self._sessions() as session:
             rows = {
                 service_id: (
                     _status(service_id, row, level),
-                    _result(service_id, http, cert),
+                    _result(configured[service_id], http, cert),
                 )
                 for service_id, row, level, http, cert in await session.execute(
                     statement
@@ -276,7 +291,7 @@ class PostgresServiceRepository:
         self, result: CheckResult, transition: Callable[[ServiceStatus], ServiceStatus]
     ) -> ServiceStatus:
         service_id = result.service_id
-        http_id, tls_id = self._checks[service_id]
+        http_id, tls_id, healthcheck_target = self._checks[service_id]
         async with self._sessions.begin() as session:
             monitored = (
                 await session.scalars(
@@ -327,12 +342,23 @@ class PostgresServiceRepository:
                     response_time_ms=result.response_time_ms,
                     error=result.error,
                     tls_result_id=tls_result.id,
+                    healthcheck=(
+                        {
+                            "target": healthcheck_target,
+                            "result": _healthcheck_type.dump_python(
+                                result.healthcheck, mode="json"
+                            ),
+                        }
+                        if result.healthcheck is not None
+                        else None
+                    ),
                 )
             )
             if row is None:
                 row = ServiceStatusModel(service_id=service_id)
                 session.add(row)
             row.status_level_id = self._status_levels[status.level]
+            row.http_level = status.http_level
             row.consecutive_failures = status.consecutive_failures
             row.consecutive_successes = status.consecutive_successes
             row.changed_at = status.changed_at

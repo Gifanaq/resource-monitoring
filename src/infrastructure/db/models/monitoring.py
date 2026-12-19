@@ -113,6 +113,7 @@ class CheckResultModel(Base):
     tls_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     tls_state: Mapped[str | None] = mapped_column(String(16))
     tls_result_id: Mapped[int | None] = mapped_column(ForeignKey("check_results.id"))
+    overall_level: Mapped[str | None] = mapped_column(String(16))
     healthcheck: Mapped[dict[str, object] | None] = mapped_column(
         JSONB(none_as_null=True)
     )

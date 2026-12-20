@@ -61,6 +61,46 @@ services:
     environment:
       RATE: ${RATE:-20}
       DURATION: ${DURATION:-6m}
+  node:
+    image: prom/node-exporter:v1.10.2
+    command: ["--path.procfs=/host/proc","--path.sysfs=/host/sys","--path.rootfs=/host/root","--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker)($$|/)"]
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+  exporter:
+    image: prometheuscommunity/postgres-exporter:v0.18.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://observer:${LAB_EXPORT}@storage:5432/postgres?sslmode=disable
+    depends_on:
+      storage: {condition: service_healthy}
+  prometheus:
+    image: prom/prometheus:v3.8.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - metrics:/prometheus
+    ports: ["127.0.0.1:19090:9090"]
+  grafana:
+    image: grafana/grafana:12.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${LAB_ADMIN}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /lab/overview.json
+      LAB_READER: ${LAB_READER}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/lab:ro
+      - charts:/var/lib/grafana
+    ports: ["127.0.0.1:13000:3000"]
+    depends_on: [prometheus]
 volumes:
+  metrics:
+  charts:
   history:
   published:

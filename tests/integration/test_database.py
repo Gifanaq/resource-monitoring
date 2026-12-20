@@ -484,6 +484,12 @@ def test_postgres_preserves_healthcheck_snapshot_and_failed_poll(migrated_databa
 
     asyncio.run(run())
     with engine.connect() as connection:
+        levels = connection.scalars(
+            select(CheckResultModel.overall_level)
+            .where(CheckResultModel.healthcheck.is_not(None))
+            .order_by(CheckResultModel.checked_at)
+        ).all()
+        assert levels == ["GREEN", "UNKNOWN"]
         saved = connection.scalars(
             select(CheckResultModel.healthcheck)
             .where(CheckResultModel.healthcheck.is_not(None))
@@ -492,3 +498,27 @@ def test_postgres_preserves_healthcheck_snapshot_and_failed_poll(migrated_databa
     assert len(saved) == 2
     assert saved[0]["result"]["snapshot"] == healthy_snapshot.snapshot
     assert saved[1]["result"]["error"] == "timeout"
+
+
+def test_history_upgrade_keeps_legacy_results_unknown(database):
+    _, engine = database
+    migrate(engine, "0003")
+    with engine.begin() as conn:
+        conn.execute(insert(CategoryModel).values(id=1, name="demo"))
+        conn.execute(insert(ServiceModel).values(id=1, category_id=1, name="rasp"))
+        conn.execute(
+            insert(CheckModel).values(
+                id=1, service_id=1, check_type_id=1, target="https://example.org"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO check_results (check_id, checked_at, success, status_code)"
+                " VALUES (1, now(), true, 200)"
+            )
+        )
+    migrate(engine, "head")
+    with engine.connect() as conn:
+        assert conn.execute(
+            select(CheckResultModel.status_code, CheckResultModel.overall_level)
+        ).one() == (200, None)

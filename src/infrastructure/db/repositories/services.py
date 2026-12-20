@@ -342,6 +342,7 @@ class PostgresServiceRepository:
                     response_time_ms=result.response_time_ms,
                     error=result.error,
                     tls_result_id=tls_result.id,
+                    overall_level=status.level,
                     healthcheck=(
                         {
                             "target": healthcheck_target,

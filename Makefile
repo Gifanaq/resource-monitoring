@@ -45,6 +45,9 @@ demo-up:
 	$(DEMO_COMPOSE) build api
 	$(DEMO_COMPOSE) up -d --wait db storage app api
 	$(DEMO_COMPOSE) exec -T api alembic current
+	sh demo/scenarios/prepare.sh
+	$(DEMO_COMPOSE) up -d node exporter prometheus grafana
+	curl --retry 20 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:13000/api/health
 
 demo-status:
 	$(DEMO_COMPOSE) ps

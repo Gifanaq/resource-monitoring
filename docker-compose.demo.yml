@@ -1,0 +1,66 @@
+name: tpumon-lab
+x-db: &database
+  image: postgres:17-alpine
+  healthcheck:
+    test: ["CMD", "pg_isready", "-U", "postgres"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+services:
+  db:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${LAB_DB:?}
+    volumes: [history:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:15439:5432"]
+  storage:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${LAB_STORAGE:?}
+    volumes: [published:/var/lib/postgresql/data]
+  app:
+    image: tpumon-lab:local
+    command: uvicorn lab:app --host 0.0.0.0 --port 8080
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:${LAB_STORAGE}@storage/postgres
+    volumes: ["./demo/application/lab.py:/app/lab.py:ro"]
+    ports: ["127.0.0.1:18012:8080"]
+    depends_on:
+      storage: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8080/healthcheck').raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  api:
+    image: tpumon-lab:local
+    build: .
+    command: ["sh","-ec","alembic upgrade head && exec uvicorn src.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${LAB_DB}
+      USE_POSTGRES: "true"
+      CHECK_INTERVAL_SEC: 60
+      SERVICES: '[{"code":"rasp","name":"Расписание · стенд","url":"http://app:8080/","healthcheck_url":"http://app:8080/healthcheck"}]'
+    ports: ["127.0.0.1:18013:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      db: {condition: service_healthy}
+      app: {condition: service_healthy}
+  load:
+    image: grafana/k6:1.4.2
+    profiles: [load]
+    volumes: ["./demo/load:/scripts:ro"]
+    command: run /scripts/load.js
+    environment:
+      RATE: ${RATE:-20}
+      DURATION: ${DURATION:-6m}
+volumes:
+  history:
+  published:

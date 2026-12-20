@@ -1,3 +1,5 @@
+PROD_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.public.yml
+
 .PHONY: install run test lint fix-lint format typecheck prod down dev logs
 
 install:
@@ -22,13 +24,13 @@ typecheck:
 	poetry run mypy src
 
 prod:
-	docker compose up -d --build
+	$(PROD_COMPOSE) up -d --build
 
 down:
-	docker compose down
+	$(PROD_COMPOSE) down
 
 dev:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 logs:
-	docker compose logs -f
+	$(PROD_COMPOSE) logs -f

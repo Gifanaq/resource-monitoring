@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class MonitoredService(BaseModel):
     name: str = Field(min_length=1)
     url: HttpUrl
+    healthcheck_url: HttpUrl | None = None
     code: str | None = Field(
         default=None, max_length=253, pattern=r"^[a-z0-9][a-z0-9._-]*$"
     )

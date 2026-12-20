@@ -15,6 +15,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.db.models.base import Base, TimestampMixin
@@ -112,6 +113,9 @@ class CheckResultModel(Base):
     tls_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     tls_state: Mapped[str | None] = mapped_column(String(16))
     tls_result_id: Mapped[int | None] = mapped_column(ForeignKey("check_results.id"))
+    healthcheck: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
 
 
 Index(
@@ -140,6 +144,7 @@ class ServiceStatusModel(Base):
 
     service_id: Mapped[int] = mapped_column(ForeignKey("services.id"), primary_key=True)
     status_level_id: Mapped[int] = mapped_column(ForeignKey("status_levels.id"))
+    http_level: Mapped[str | None] = mapped_column(String(16))
     consecutive_failures: Mapped[int] = mapped_column(Integer, server_default="0")
     consecutive_successes: Mapped[int] = mapped_column(Integer, server_default="0")
     changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

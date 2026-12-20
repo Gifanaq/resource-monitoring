@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from src.application.services.monitoring import MonitoringService
 from src.domain.entities.service import CheckResult, Service, ServiceStatus
 from src.domain.entities.tls import TlsResult
-from src.presentation.api.schemas.service import ServiceStatusOut
+from src.presentation.api.schemas.service import HealthcheckOut, ServiceStatusOut
 
 router = APIRouter(tags=["services"])
 SERVICE_PATH = "/services/{service}"
@@ -18,6 +18,7 @@ def get_monitoring(request: Request) -> MonitoringService:
 def _status_out(
     service: Service, status: ServiceStatus, result: CheckResult | None
 ) -> ServiceStatusOut:
+    healthcheck = result.healthcheck if result is not None else None
     return ServiceStatusOut(
         id=service.id,
         code=service.code,
@@ -30,6 +31,16 @@ def _status_out(
         response_time_ms=result.response_time_ms if result else None,
         error=result.error if result else None,
         tls=result.tls if result else TlsResult(),
+        healthcheck=(
+            HealthcheckOut(
+                status=healthcheck.status,
+                checked_at=healthcheck.checked_at,
+                reported_at=healthcheck.reported_at,
+                error=healthcheck.error,
+            )
+            if healthcheck is not None
+            else None
+        ),
     )
 
 
